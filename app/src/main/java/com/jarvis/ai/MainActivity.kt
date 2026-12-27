@@ -30,7 +30,52 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
+   private fun askJarvis(
+    question: String,
+    onResult: (String) -> Unit
+) {
+    Thread {
+        try {
+            val url = java.net.URL(
+                "https://jarvis-ai.garazhteam.workers.dev"
+            )
+
+            val connection = url.openConnection()
+                as java.net.HttpURLConnection
+
+            connection.requestMethod = "POST"
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json"
+            )
+            connection.doOutput = true
+
+            val json = org.json.JSONObject()
+            json.put("message", question)
+
+            connection.outputStream.use {
+                it.write(json.toString().toByteArray())
+            }
+
+            val response = connection.inputStream
+                .bufferedReader()
+                .use { it.readText() }
+
+            val answer = org.json.JSONObject(response)
+                .optString("answer", "Нет ответа")
+
+            runOnUiThread {
+                onResult(answer)
+            }
+
+            connection.disconnect()
+        } catch (e: Exception) {
+            runOnUiThread {
+                onResult("Не удалось связаться с сервером JARVIS")
+            }
+        }
+    }.start()
+   } override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             JarvisScreen()
@@ -115,13 +160,19 @@ fun JarvisScreen() {
                     val spokenText = matches?.firstOrNull()
 
                     if (!spokenText.isNullOrBlank()) {
-                        message = "Думаю..."
+    message = "Думаю..."
 
-                        speechEngine?.speak(
-                            "Я услышал: $spokenText",
-                            TextToSpeech.QUEUE_FLUSH,
-                            null,
-                            "jarvis_response"
+    askJarvis(spokenText) { answer ->
+        message = answer
+        speechEngine?.speak(
+            answer,
+            android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+            null,
+            "JARVIS"
+        )
+    }
+                    }
+                    
                         )
                     } else {
                         message = "Я не расслышал. Повтори."
