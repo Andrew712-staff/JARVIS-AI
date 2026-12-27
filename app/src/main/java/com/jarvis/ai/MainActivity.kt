@@ -115,7 +115,7 @@ fun JarvisScreen() {
                     val spokenText = matches?.firstOrNull()
 
                     if (!spokenText.isNullOrBlank()) {
-                        message = "Ты сказал: $spokenText"
+                        message = "Думаю..."
 
                         speechEngine?.speak(
                             "Я услышал: $spokenText",
