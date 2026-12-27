@@ -1,35 +1,37 @@
 package com.jarvis.ai
 
+import android.Manifest
+import android.content.Intent
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         setContent {
             JarvisScreen()
         }
@@ -38,8 +40,116 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun JarvisScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     var message by remember {
         mutableStateOf("Система готова к запуску")
+    }
+
+    var recognizer by remember {
+        mutableStateOf<SpeechRecognizer?>(null)
+    }
+
+    var speechEngine by remember {
+        mutableStateOf<TextToSpeech?>(null)
+    }
+
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                val intent = Intent(
+                    RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                ).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE,
+                        "ru-RU"
+                    )
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                        "ru-RU"
+                    )
+                }
+
+                message = "Слушаю тебя..."
+                recognizer?.startListening(intent)
+            } else {
+                message = "Для работы нужен доступ к микрофону"
+            }
+        }
+
+    DisposableEffect(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            val speech = SpeechRecognizer.createSpeechRecognizer(context)
+            recognizer = speech
+
+            speech.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    message = "Говори, я слушаю..."
+                }
+
+                override fun onBeginningOfSpeech() {
+                    message = "Распознаю речь..."
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    message = "Обрабатываю..."
+                }
+
+                override fun onError(error: Int) {
+                    message = "Не удалось распознать речь. Попробуй ещё раз."
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )
+
+                    val spokenText = matches?.firstOrNull()
+
+                    if (!spokenText.isNullOrBlank()) {
+                        message = "Ты сказал: $spokenText"
+
+                        speechEngine?.speak(
+                            "Я услышал: $spokenText",
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "jarvis_response"
+                        )
+                    } else {
+                        message = "Я не расслышал. Повтори."
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        } else {
+            message = "Сервис распознавания речи недоступен"
+        }
+
+        val tts = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsLanguageReady = true
+                speechEngine?.language = Locale("ru", "RU")
+            }
+        }
+        speechEngine = tts
+
+        onDispose {
+            recognizer?.destroy()
+            recognizer = null
+            speechEngine?.stop()
+            speechEngine?.shutdown()
+            speechEngine = null
+        }
     }
 
     val transition = rememberInfiniteTransition(label = "orb")
@@ -62,10 +172,7 @@ fun JarvisScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(modifier = Modifier.height(30.dp))
 
             Text(
@@ -84,13 +191,8 @@ fun JarvisScreen() {
             )
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-
-            Canvas(
-                modifier = Modifier.size(270.dp)
-            ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(modifier = Modifier.size(270.dp)) {
                 val center = this.center
                 val radius = size.minDimension / 2
 
@@ -146,12 +248,10 @@ fun JarvisScreen() {
             )
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Button(
                 onClick = {
-                    message = "Голосовой модуль ожидает подключения"
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 modifier = Modifier.size(76.dp),
                 shape = CircleShape,
@@ -186,3 +286,5 @@ fun JarvisScreen() {
         }
     }
 }
+
+private var ttsLanguageReady = false
