@@ -1,8 +1,11 @@
+
 package com.jarvis.ai
 
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -27,56 +30,77 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
-   private fun askJarvis(
+// Связь с сервером JARVIS
+private fun askJarvis(
     question: String,
     onResult: (String) -> Unit
 ) {
     Thread {
-        try {
-            val url = java.net.URL(
+        var connection: HttpURLConnection? = null
+
+        val result = try {
+            val url = URL(
                 "https://jarvis-ai.garazhteam.workers.dev"
             )
 
-            val connection = url.openConnection()
-                as java.net.HttpURLConnection
+            connection = url.openConnection() as HttpURLConnection
 
             connection.requestMethod = "POST"
             connection.setRequestProperty(
                 "Content-Type",
                 "application/json"
             )
+            connection.connectTimeout = 15000
+            connection.readTimeout = 30000
             connection.doOutput = true
 
             val json = org.json.JSONObject()
             json.put("message", question)
 
             connection.outputStream.use {
-                it.write(json.toString().toByteArray())
+                it.write(json.toString().toByteArray(Charsets.UTF_8))
             }
 
-            val response = connection.inputStream
-                .bufferedReader()
-                .use { it.readText() }
+            val responseCode = connection.responseCode
 
-            val answer = org.json.JSONObject(response)
-                .optString("answer", "Нет ответа")
-
-            runOnUiThread {
-                onResult(answer)
+            val responseStream = if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
             }
 
-            connection.disconnect()
+            val response = responseStream
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                ?: ""
+
+            if (responseCode !in 200..299) {
+                "Ошибка сервера ($responseCode): $response"
+            } else {
+                org.json.JSONObject(response)
+                    .optString("answer", "Сервер не прислал ответ")
+            }
         } catch (e: Exception) {
-            runOnUiThread {
-                onResult("Не удалось связаться с сервером JARVIS")
-            }
+            "Ошибка соединения: ${e.message ?: "неизвестная ошибка"}"
+        } finally {
+            connection?.disconnect()
+        }
+
+        Handler(Looper.getMainLooper()).post {
+            onResult(result)
         }
     }.start()
-   } override fun onCreate(savedInstanceState: Bundle?) {
+}
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
             JarvisScreen()
         }
@@ -85,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun JarvisScreen() {
+
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var message by remember {
@@ -103,18 +128,23 @@ fun JarvisScreen() {
         rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
+
             if (granted) {
+
                 val intent = Intent(
                     RecognizerIntent.ACTION_RECOGNIZE_SPEECH
                 ).apply {
+
                     putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
+
                     putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE,
                         "ru-RU"
                     )
+
                     putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
                         "ru-RU"
@@ -123,17 +153,21 @@ fun JarvisScreen() {
 
                 message = "Слушаю тебя..."
                 recognizer?.startListening(intent)
+
             } else {
                 message = "Для работы нужен доступ к микрофону"
             }
         }
 
     DisposableEffect(context) {
+
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
+
             val speech = SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = speech
 
             speech.setRecognitionListener(object : RecognitionListener {
+
                 override fun onReadyForSpeech(params: Bundle?) {
                     message = "Говори, я слушаю..."
                 }
@@ -143,7 +177,9 @@ fun JarvisScreen() {
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {}
+
                 override fun onBufferReceived(buffer: ByteArray?) {}
+
                 override fun onEndOfSpeech() {
                     message = "Обрабатываю..."
                 }
@@ -153,6 +189,7 @@ fun JarvisScreen() {
                 }
 
                 override fun onResults(results: Bundle?) {
+
                     val matches = results?.getStringArrayList(
                         SpeechRecognizer.RESULTS_RECOGNITION
                     )
@@ -160,43 +197,52 @@ fun JarvisScreen() {
                     val spokenText = matches?.firstOrNull()
 
                     if (!spokenText.isNullOrBlank()) {
-    message = "Думаю..."
 
-    askJarvis(spokenText) { answer ->
-        message = answer
-        speechEngine?.speak(
-            answer,
-            android.speech.tts.TextToSpeech.QUEUE_FLUSH,
-            null,
-            "JARVIS"
-        )
-    }
-                    }
-                    
-                        )
+                        message = "Думаю..."
+
+                        askJarvis(spokenText) { answer ->
+
+                            message = answer
+
+                            speechEngine?.speak(
+                                answer,
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "JARVIS"
+                            )
+                        }
+
                     } else {
                         message = "Я не расслышал. Повтори."
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                override fun onEvent(
+                    eventType: Int,
+                    params: Bundle?
+                ) {}
             })
+
         } else {
             message = "Сервис распознавания речи недоступен"
         }
 
         val tts = TextToSpeech(context) { status ->
+
             if (status == TextToSpeech.SUCCESS) {
-                ttsLanguageReady = true
                 speechEngine?.language = Locale("ru", "RU")
             }
         }
+
         speechEngine = tts
 
         onDispose {
+
             recognizer?.destroy()
             recognizer = null
+
             speechEngine?.stop()
             speechEngine?.shutdown()
             speechEngine = null
@@ -223,7 +269,9 @@ fun JarvisScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
             Spacer(modifier = Modifier.height(30.dp))
 
             Text(
@@ -243,7 +291,9 @@ fun JarvisScreen() {
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
             Canvas(modifier = Modifier.size(270.dp)) {
+
                 val center = this.center
                 val radius = size.minDimension / 2
 
@@ -300,9 +350,12 @@ fun JarvisScreen() {
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
             Button(
                 onClick = {
-                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    permissionLauncher.launch(
+                        Manifest.permission.RECORD_AUDIO
+                    )
                 },
                 modifier = Modifier.size(76.dp),
                 shape = CircleShape,
@@ -310,6 +363,7 @@ fun JarvisScreen() {
                     containerColor = Color(0xFF087CFF)
                 )
             ) {
+
                 Icon(
                     imageVector = Icons.Default.Mic,
                     contentDescription = "Микрофон",
@@ -337,5 +391,3 @@ fun JarvisScreen() {
         }
     }
 }
-
-private var ttsLanguageReady = false
